@@ -15,6 +15,7 @@ __pycache__
 config.toml
 config_backup.toml
 config.local.toml
+config.toml
 .secret.txt
 .env
 .env.*
@@ -33,3 +34,9 @@ database.db
 *.bak
 *.bat
 december.txt
+data/
+config.local.toml
+storage/
+logs/
+result/
+database.db

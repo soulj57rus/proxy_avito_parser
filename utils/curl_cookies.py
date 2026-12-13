@@ -289,6 +289,7 @@ def save_own_cookies(
     """Атомарно сохраняет cookies в формате OwnCookiesProvider."""
     storage = Path(storage_path)
     storage.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(storage.parent, 0o700)
 
     payload = {
         "cookies": parsed.cookies,
@@ -301,10 +302,9 @@ def save_own_cookies(
 
     tmp_path = storage.with_name(f".{storage.name}.tmp")
     try:
-        tmp_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(payload, file, ensure_ascii=False, indent=2)
         os.replace(tmp_path, storage)
     finally:
         if tmp_path.exists():

@@ -1,11 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
-# Workaround for the first request timing out in podman
-wait_seconds=1
-echo "Waiting for $wait_seconds seconds..."
-sleep "$wait_seconds"
 cd /app
-# exec: python становится PID 1 и получает SIGTERM от `docker stop`,
-# иначе bash поглощает сигнал и контейнер убивают по таймауту посреди записи.
-exec python parser_cls.py
+umask 077
+mkdir -p data/storage data/logs data/result
+export AVITO_DOCKER_WEB=1
+if [[ ! -f data/config.toml ]]; then
+    cp config.example.toml data/config.toml
+fi
+cd /app/data
+exec python /app/docker_web.py

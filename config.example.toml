@@ -1,7 +1,5 @@
-# Шаблон конфигурации. Скопируйте в config.toml и заполните своими значениями.
-# Все секреты (proxy_string, cookies_api_key, tg_token, vk_token) оставляйте пустыми
-# в репозитории: config.toml отслеживается git, а релизная сборка падает,
-# если в нём есть непустые секреты. Подробности по ключам — docs/CONFIG.md.
+# Шаблон конфигурации: Docker копирует его в data/config.toml при первом запуске.
+# Секреты вводятся только в браузере на localhost. Подробнее — docs/CONFIG.md.
 
 [avito]
 tg_token = ""
@@ -9,7 +7,7 @@ tg_chat_id = []
 vk_token = ""
 vk_user_id = []
 urls = [
-    "https://www.avito.ru/all/gruzoviki_i_spetstehnika/buldozery-ASgBAgICAURU3E0?cd=1",
+    # Добавьте поисковые ссылки через интерфейс
 ]
 count = 1
 keys_word_white_list = []
@@ -20,11 +18,11 @@ min_price = 0
 geo = ""
 proxy_string = ""
 proxy_change_url = ""
-pause_general = 1
-pause_between_links = 1
+pause_general = 120
+pause_between_links = 10
 max_age = 0
 debug_mode = 0
-max_count_of_retry = 5
+max_count_of_retry = 1
 ignore_reserv = true
 ignore_promotion = false
 one_time_start = false

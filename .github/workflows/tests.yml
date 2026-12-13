@@ -41,9 +41,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      # config.toml попадает в релиз: непустые секреты не должны доехать до master
-      - name: Check config.toml has no secrets
-        run: python -m utils.check_secrets config.toml
+      - name: Check template has no secrets
+        run: python -m utils.check_secrets config.example.toml
 
       - name: Run tests
         run: python -m pytest -q

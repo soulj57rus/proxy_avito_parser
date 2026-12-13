@@ -1,6 +1,6 @@
 # trixie фиксируем явно: в bookworm пакеты называются без суффикса t64
 FROM python:3.11-slim-trixie
-LABEL org.opencontainers.image.source=https://github.com/Duff89/parser_avito
+LABEL org.opencontainers.image.source=https://github.com/soulj57rus/proxy_avito_parser
 
 ENV PYTHONUNBUFFERED=1
 
@@ -30,11 +30,17 @@ RUN apt-get update && apt-get install \
 
 COPY requirements.txt /app/requirements.txt
 WORKDIR /app
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir "fastapi==0.115.14" "websockets==13.1"
 
-RUN python -m playwright install chromium
+# Браузер используется только для извлечения cookies в desktop-режиме.
+# В Docker авторизация выполняется через «Cookies из curl» в веб-интерфейсе.
 
 COPY . /app
 COPY entrypoint.sh /
+
+RUN mkdir -p /app/data
+
+ENV PYTHONPATH=/app
 
 ENTRYPOINT ["/bin/bash", "/entrypoint.sh"]

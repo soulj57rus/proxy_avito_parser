@@ -6,6 +6,7 @@ import sys
 import tomllib
 from dataclasses import fields
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Инициализация путей к SSL сертификатам для предотвращения ошибки curl (77) в PyInstaller
 try:
@@ -30,7 +31,18 @@ from utils.curl_cookies import CurlCookiesError, parse_curl_cookies, save_own_co
 from version import VERSION
 
 
+def valid_proxy(value: str) -> bool:
+    if any(c.isspace() or c in '/?#\\' for c in value) or value.count('@') != 1:
+        return False
+    try:
+        address = urlsplit('http://' + value)
+        return bool(address.username and address.password and address.hostname and address.port)
+    except ValueError:
+        return False
+
+
 def main(page: ft.Page):
+    draft = Path("config.toml")
     page.title = f'Parser Avito v {VERSION}'
     page.window.icon = str(Path(__file__).parent / "assets" / "logo.ico")
     page.theme_mode = ft.ThemeMode.DARK
@@ -49,7 +61,7 @@ def main(page: ft.Page):
     def set_up():
         """Загружает настройки из config.toml и применяет к интерфейсу"""
         try:
-            config = load_avito_config("config.toml")
+            config = load_avito_config(draft)
         except Exception as err:
             logger.error(f"Ошибка при загрузке конфига: {err}")
             return
@@ -70,13 +82,13 @@ def main(page: ft.Page):
         geo.value = config.geo or ""
         proxy.value = config.proxy_string or ""
         proxy_change_ip.value = config.proxy_change_url or ""
-        pause_general.value = config.pause_general or 60
-        pause_between_links.value = config.pause_between_links or 5
+        pause_general.value = config.pause_general
+        pause_between_links.value = config.pause_between_links
         max_age.value = config.max_age or 0
         seller_black_list.value = "\n".join(config.seller_black_list or [])
         ignore_ads_in_reserv.value = config.ignore_reserv
         ignore_promote_ads.value = config.ignore_promotion
-        max_count_of_retry.value = config.max_count_of_retry or 5
+        max_count_of_retry.value = config.max_count_of_retry
         one_time_start.value = config.one_time_start
         one_file_for_link.value = config.one_file_for_link
         parse_views.value = config.parse_views
@@ -103,7 +115,7 @@ def main(page: ft.Page):
         except (ValueError, TypeError):
             return default
 
-    def save_config():
+    def save_config(path="config.toml"):
         """Сохраняет настройки в TOML"""
         values = {
             "tg_token": tg_token.value or "",
@@ -149,7 +161,7 @@ def main(page: ft.Page):
         # output_dir, debug_mode) нельзя терять при каждом нажатии «Старт».
         merged = {}
         try:
-            with open("config.toml", "rb") as f:
+            with open(draft, "rb") as f:
                 existing = tomllib.load(f).get("avito", {})
             known_fields = {field.name for field in fields(AvitoConfig)}
             merged = {key: value for key, value in existing.items() if key in known_fields}
@@ -159,8 +171,42 @@ def main(page: ft.Page):
             logger.warning(f"Не удалось прочитать текущий config.toml: {err}")
 
         merged.update(values)
-        save_avito_config({"avito": merged})
-        logger.debug("Настройки сохранены в config.toml")
+        save_avito_config({"avito": merged}, path)
+
+    def save_draft(e=None):
+        try:
+            save_config(draft)
+        except Exception as err:
+            show_message("Не удалось сохранить настройки", type(err).__name__)
+            return False
+        if e is not None:
+            show_message("Настройки сохранены", "Настройки восстановятся при следующем открытии.")
+        return True
+
+    def save_login_from_curl(text: str) -> int:
+        parsed = parse_curl_cookies(text)
+        if not save_draft():
+            raise OSError("Не удалось сохранить настройки")
+        save_own_cookies(parsed)
+        use_bypass_api.value = False
+        use_own_account.value = True
+        on_click_use_own_cookies(None)
+        if not save_draft():
+            raise OSError("Не удалось сохранить настройки аккаунта")
+        return len(parsed.cookies)
+
+    def show_login_options(e):
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Подключение аккаунта Авито"),
+            content=ft.Text(
+                "В Docker вход через окно Chromium недоступен. Войдите в Авито "
+                "в своём браузере и нажмите «Cookies из curl» ниже. "
+                "Не публикуйте команду curl: в ней есть доступ к аккаунту."
+            ),
+            actions=[ft.TextButton("Понятно", on_click=lambda _: page.close(dialog))],
+        )
+        page.open(dialog)
 
     def close_dlg(e):
         dlg_modal_proxy.open = False
@@ -264,10 +310,25 @@ def main(page: ft.Page):
         page.update()
 
     async def btn_prompt_user_login_handler(e):
-        await prompt_user_login.wrapper()
+        if account_login_btn.disabled:
+            return
+        had_cookies = os.path.exists("storage/own_cookies.json")
+        if not save_draft():
+            return
+        account_login_btn.disabled = True
+        account_login_btn.text = "Ожидаю входа в окне Chromium…"
         page.update()
-        await asyncio.sleep(2)
-        on_click_use_own_cookies(None)
+        try:
+            await prompt_user_login.wrapper()
+        except Exception as err:
+            show_message("Не удалось открыть вход", str(err) if isinstance(err, RuntimeError) else type(err).__name__)
+            return
+        finally:
+            account_login_btn.disabled = False
+            on_click_use_own_cookies(None)
+            if not had_cookies and os.path.exists("storage/own_cookies.json"):
+                use_own_account.value = True
+                save_draft()
         if not os.path.exists("storage/own_cookies.json"):
             # Браузер мог не открыться — предлагаем ручной способ через curl
             show_message("Не удалось войти в аккаунт?", CURL_COOKIES_FALLBACK_HINT)
@@ -283,6 +344,8 @@ def main(page: ft.Page):
             logger.debug("Парсер уже запущен, повторный старт проигнорирован")
             return
 
+        if not save_draft():
+            return
         result_proxy = check_string()
         result_own_cookies = check_own_cookies()
         if not result_proxy or not result_own_cookies:
@@ -301,10 +364,6 @@ def main(page: ft.Page):
 
         logger.info("Старт")
         stop_event.clear()
-        try:
-            save_config()
-        except Exception as err:
-            logger.error(f"Не удалось сохранить настройки: {err}")
         console_widget.height = 700
         start_btn.visible = False
         stop_btn.visible = True
@@ -332,10 +391,11 @@ def main(page: ft.Page):
                     # one_time_start не должен «съедать» повторную попытку.
                     if one_time_start.value and parse_ok:
                         stop_event.set()
-                        try:
-                            page.window.close()
-                        except Exception as err:
-                            logger.warning(f"Не удалось закрыть окно: {err}")
+                        if not docker_web:
+                            try:
+                                page.window.close()
+                            except Exception as err:
+                                logger.warning(f"Не удалось закрыть окно: {err}")
                         break
 
                     logger.info("Пауза между повторами")
@@ -384,9 +444,20 @@ def main(page: ft.Page):
             )
             page.open(dlg_modal)
             return False
+        if use_own_account.value:
+            try:
+                import json
+                with open("storage/own_cookies.json", encoding="utf-8") as file:
+                    payload = json.load(file)
+                    if not isinstance(payload, dict) or not isinstance(payload.get("cookies"), dict) or payload["cookies"].get("auth") != "1":
+                        raise ValueError("Авторизация Авито не найдена в cookies")
+            except (OSError, ValueError, TypeError) as err:
+                show_message("Не удалось загрузить аккаунт", str(err))
+                return False
         return True
 
     def check_string():
+        proxy.value = (proxy.value or '').strip()
         if use_bypass_api.value and not (proxy.value or "").strip():
             dlg_modal = ft.AlertDialog(
                 modal=True,
@@ -402,15 +473,12 @@ def main(page: ft.Page):
             )
             page.open(dlg_modal)
             return False
-        if proxy.value and ("proxy.site" not in proxy.value or "@" not in proxy.value):
+        if proxy.value and not valid_proxy(proxy.value):
             dlg_modal = ft.AlertDialog(
                 modal=True,
                 title=ft.Text("Проблемы с прокси"),
                 content=ft.Text(UNSUPPORT_PROXY),
                 actions=[
-                    ft.TextButton("Купить совместимые прокси",
-                                  on_click=lambda e: page.launch_url(
-                                      PROXY_LINK)),
                     ft.TextButton("Понятно", on_click=lambda e: page.close(dlg_modal)),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
@@ -518,7 +586,7 @@ def main(page: ft.Page):
                               tooltip="ID пользователей VK для отправки сообщений")
     btn_test_vk = ft.ElevatedButton(text="Проверить VK", disabled=False, on_click=vk_log_test, expand=True,
                                     tooltip="Отправить тестовое сообщение в VK")
-    proxy = ft.TextField(label="Прокси в формате username:password@mproxy.site:port", width=400, expand=True,
+    proxy = ft.TextField(label="HTTP-прокси: логин:пароль@адрес:порт", width=400, expand=True,
                          tooltip=PROXY_HELP,
                          password=True,
                          can_reveal_password=True,
@@ -562,6 +630,13 @@ def main(page: ft.Page):
     )
 
     use_own_account = ft.Checkbox("Использовать свой аккаунт", value=False, on_change=on_click_use_own_cookies)
+    docker_web = bool(os.environ.get("AVITO_DOCKER_WEB"))
+
+    def persist_cookies_mode(e):
+        on_click_use_own_cookies(e)
+        save_draft()
+
+    use_own_account.on_change = persist_cookies_mode
 
     if os.path.exists("storage/own_cookies.json"):
         btn_text = "🔐 Cookies уже есть (если нужно заменить - кликни)"
@@ -574,8 +649,8 @@ def main(page: ft.Page):
     account_login_btn = ft.ElevatedButton(
         text=btn_text,
         icon=ft.icons.LOGIN,
-        on_click=btn_prompt_user_login_handler, expand=True,
-        tooltip=PROMPT_USER_LOGIN_HELP
+        on_click=show_login_options if docker_web else btn_prompt_user_login_handler, expand=True,
+        tooltip="В Docker используйте «Cookies из curl»" if docker_web else PROMPT_USER_LOGIN_HELP
     )
     account_login_btn_help_icon = ft.IconButton(
         icon=ft.icons.HELP_OUTLINE,
@@ -630,13 +705,10 @@ def main(page: ft.Page):
 
         def save_from_curl(e):
             try:
-                parsed = parse_curl_cookies(curl_field.value or "")
+                save_login_from_curl(curl_field.value or "")
             except CurlCookiesError as err:
                 show_message(CURL_COOKIES_INVALID_TITLE, str(err))
                 return
-
-            try:
-                path = save_own_cookies(parsed)
             except OSError as err:
                 show_message(
                     CURL_COOKIES_INVALID_TITLE,
@@ -647,21 +719,8 @@ def main(page: ft.Page):
             page.close(dlg)
             # Раз пользователь добавил свои cookies — включаем соответствующий режим.
             # spfa и свои cookies взаимоисключающие: иначе фабрика выберет spfa.
-            bypass_was_enabled = bool(use_bypass_api.value)
-            use_bypass_api.value = False
-            use_own_account.value = True
-            on_click_use_own_cookies(None)
             page.update()
-            # В логи попадает только количество, значения cookies не логируются
-            logger.info(f"Cookies из curl сохранены: {len(parsed.cookies)} шт.")
-
-            message = CURL_COOKIES_SAVED.format(
-                count=len(parsed.cookies),
-                path=path,
-            )
-            if bypass_was_enabled:
-                message += "\n\nСторонний сервис cookies (spfa) отключён."
-            show_message("Cookies сохранены", message)
+            show_message("Cookies сохранены", "Аккаунт подключён. Можно заполнить поиск и нажать «Старт».")
 
         dlg.actions = [
             ft.TextButton("Отмена", on_click=lambda e: page.close(dlg)),
@@ -915,7 +974,7 @@ def main(page: ft.Page):
 
 
     other_btn = ft.Row(
-        [buy_me_coffe_btn, report_issue_btn],
+        [ft.FilledButton("Сохранить настройки", on_click=save_draft), buy_me_coffe_btn, report_issue_btn],
         alignment=ft.MainAxisAlignment.CENTER
     )
 

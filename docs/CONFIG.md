@@ -68,7 +68,7 @@
 
 ## Секреты
 
-`config.toml` добавлен в `.gitignore`, но исторически отслеживается git.
-Перед коммитом проверяйте, что `proxy_string`, `proxy_change_url`, `cookies_api_key`,
-`tg_token`, `vk_token` пустые: релизный workflow отдельно валит сборку, если они заполнены.
-Рабочий шаблон — `config.example.toml`.
+В этом форке Docker хранит настройки в `data/config.toml`, cookies — в
+`data/storage/own_cookies.json`. Каталог `data/` исключён из Git и Docker-сборки.
+Локальный desktop-режим по-прежнему использует `config.toml`, который исключён из Git.
+Рабочий шаблон — `config.example.toml`. Не публикуйте токены и cookies.

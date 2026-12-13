@@ -1,5 +1,8 @@
 import asyncio
+import shutil
+import sys
 import json
+import os
 from playwright.async_api import async_playwright, Playwright
 from loguru import logger
 from playwright_setup import ensure_playwright_installed_async
@@ -92,17 +95,13 @@ def should_keep_cookie(cookie_name: str) -> bool:
     return False
 
 
-async def prompt_user_login(playwright: Playwright):
+async def prompt_user_login(playwright: Playwright, executable_path=None):
     chromium = playwright.chromium
     launch_args = {
         "headless": False,
-        "chromium_sandbox": False,
-        "args": [
-            "--disable-blink-features=AutomationControlled",
-            "--no-sandbox",
-            "--disable-dev-shm-usage",
-            "--start-maximized",
-        ]
+        "executable_path": executable_path,
+        "chromium_sandbox": os.geteuid() != 0 if hasattr(os, "geteuid") else False,
+        "args": ["--start-maximized"],
     }
     context_args = {
         "is_mobile": False,
@@ -198,9 +197,13 @@ async def prompt_user_login(playwright: Playwright):
 async def wrapper():
     # Проверка/установка браузера должна завершиться до старта драйвера Playwright:
     # PLAYWRIGHT_BROWSERS_PATH, выставленный внутри ensure, иначе уже не применится.
-    await ensure_playwright_installed_async("chromium")
+    executable = shutil.which("chromium") if sys.platform == "linux" else None
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        raise RuntimeError("Для входа нужен браузер с графическим интерфейсом. Используйте кнопку «Cookies из curl».")
+    if not executable:
+        await ensure_playwright_installed_async("chromium")
     async with async_playwright() as playwright:
-        await prompt_user_login(playwright)
+        await prompt_user_login(playwright, executable)
 
 
 if __name__ == "__main__":
